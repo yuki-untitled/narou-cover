@@ -2,7 +2,7 @@
 
 [narou.rb](https://github.com/whiteleaf7/narou) で集めた Web 小説に、表紙を付けるための Web アプリです。書籍版の書影を探して選ぶと、小説のフォルダに `cover.jpg` を置き、narou に変換し直してもらいます。
 
-A small web app to add cover images to novels downloaded with narou.rb.
+Add book covers to novels downloaded with narou.rb. Works with [narou-docker](https://github.com/yuki-untitled/narou-docker).
 
 ## できること
 
@@ -25,32 +25,53 @@ A small web app to add cover images to novels downloaded with narou.rb.
 
 > 楽天ブックスの API は、2026 年に接続先と認証の方式が変わり（許可する Web サイトか固定 IP の登録も必要になった）、まだ対応していません。
 
+## 前提: narou-docker
+
+narou は [narou-docker](https://github.com/yuki-untitled/narou-docker)（narou.rb の公式版ベースの Docker イメージ）で動かしている前提です。narou-cover は、narou と同じ Docker のネットワークに入って narou の Web UI（`http://narou:33000`）を呼び、narou-docker のフォルダ（小説データのある場所）を読み書きします。
+
+ほかの方法で narou を Docker で動かしていても、次の 3 つが合えば使えます。
+
+- narou の Web UI（`narou web`）が起動していて、同じ Docker のネットワークから `NAROU_URL` でつながる
+- `NAROU_DIR` に、narou の作業フォルダ（`.narou` と `小説データ` がある場所）を渡せる
+- narou と同じユーザー（`UID` / `GID`）で動かせる（表紙のファイルの持ち主を合わせるため）
+
 ## 動かし方（Docker）
 
-narou.rb を Docker で動かしていて、narou の Web UI（`narou web`）が起動している前提です。
+narou-docker を `narou-docker` というフォルダに clone して動かしている場合です。
 
 ```sh
 git clone https://github.com/yuki-untitled/narou-cover.git
 cd narou-cover
-cp .env.example .env    # NAROU_DIR などを書く
+cp .env.example .env    # NAROU_DIR・NAROU_NETWORK を書く（下の例）
 mkdir -p data           # 画面で変えた設定の置き場所（先に作らないと、Docker が root の持ち主で作ってしまう）
 docker compose up -d --build
+```
+
+`.env` の例:
+
+```sh
+NAROU_DIR=/path/to/narou-docker      # narou-docker のフォルダ（.narou と 小説データ がある場所）
+NAROU_NETWORK=narou-docker_default   # <narou-docker のフォルダの名前>_default
+NAROU_URL=http://narou:33000         # narou-docker のサービス名とポート（変えていなければこのまま）
+GOOGLE_BOOKS_API_KEY=                # 任意。あると大きい書影が取れる
 ```
 
 `http://127.0.0.1:8090/` を開きます。
 
 | 環境変数 | 内容 | 標準 |
 |---|---|---|
-| `NAROU_DIR` | narou の作業フォルダ（`.narou` と `小説データ` がある場所）。**必須** | — |
-| `NAROU_NETWORK` | narou のコンテナが入っている Docker のネットワーク | `narou_default` |
+| `NAROU_DIR` | narou の作業フォルダ（`.narou` と `小説データ` がある場所）。narou-docker なら、そのフォルダ。**必須** | — |
+| `NAROU_NETWORK` | narou のコンテナが入っている Docker のネットワーク。narou-docker なら `<フォルダの名前>_default` | `narou_default` |
 | `NAROU_URL` | そのネットワークの中での narou の Web UI の URL | `http://narou:33000` |
-| `GOOGLE_BOOKS_API_KEY` | 任意。Google Books でも探す | — |
+| `GOOGLE_BOOKS_API_KEY` | 任意。Google Books でも探す（Google Cloud で Books API だけに制限した鍵がおすすめ） | — |
 | `NDL_SEARCH` | 国立国会図書館サーチを使うかの最初の値（`off` で使わない）。画面の「設定」で変えられる | `on` |
 | `COVER_MAX_HEIGHT` | 表紙の縦の上限（px）の最初の値。`0` なら縮めない。画面の「設定」で変えられる | `0` |
-
-この 2 つは、画面の「設定」で変えると `data/settings.json` に保存され、そちらが優先されます。
-| `UID` / `GID` | 動かすユーザー。narou と同じにする（表紙のファイルの持ち主になる） | `1000` |
+| `UID` / `GID` | 動かすユーザー。narou と同じにする（narou-docker の標準は `1000`） | `1000` |
 | `HOST_BIND` / `HOST_PORT` | ホスト側で受け付けるアドレスとポート | `127.0.0.1` / `8090` |
+
+`NDL_SEARCH` と `COVER_MAX_HEIGHT` は、画面の「設定」で変えると `data/settings.json` に保存され、そちらが優先されます。
+
+narou-docker の README にあるように、リバースプロキシ（Caddy など）から https で開くなら、そのリバースプロキシも narou と同じネットワークに入れて、`reverse_proxy narou-cover:8080` で中継します。
 
 **ログイン機能はありません。** narou の Web UI と同じく、LAN の中など、信頼できる場所でだけ使ってください。外から使うなら、リバースプロキシや VPN の後ろに置き、認証を付けてください。
 

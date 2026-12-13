@@ -1,4 +1,4 @@
-# narou の compose と同じマシンで動かす。narou のネットワーク（narou_default）に入り、
+# narou-docker と同じマシンで動かす。narou のネットワーク（narou-docker なら <フォルダ名>_default）に入り、
 # narou の作業フォルダを読み書きする（表紙を置くため）。
 services:
   narou-cover:
