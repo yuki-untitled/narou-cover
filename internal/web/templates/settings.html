@@ -1,0 +1,21 @@
+{{template "head" "設定"}}
+<h1>設定</h1>
+{{if .Saved}}<p class="ok">保存しました。</p>{{end}}
+{{if .Err}}<p class="warn">{{.Err}}</p>{{end}}
+<form method="post" action="/settings" class="settings">
+  <fieldset>
+    <legend>表紙の大きさ</legend>
+    <label><input type="radio" name="limit" value="off" {{if eq .S.MaxHeight 0}}checked{{end}}> 縮めない（元の大きさのまま。元が JPEG ならそのままのデータで保存）</label>
+    <label><input type="radio" name="limit" value="on" {{if ne .S.MaxHeight 0}}checked{{end}}> 縦の上限を決める:
+      <input type="number" name="max_height" min="200" max="20000" step="100" value="{{if ne .S.MaxHeight 0}}{{.S.MaxHeight}}{{else}}1600{{end}}" class="num"> px</label>
+    <p class="note">上限より大きい画像は、縦横比を保って縮めます（画質 95 の JPEG）。目安: Kindle Paperwhite は 1648px、Kindle Scribe は 2480px。これからの保存にだけ効きます。</p>
+  </fieldset>
+  <fieldset>
+    <legend>書影を自動で探す先</legend>
+    <label><input type="checkbox" name="ndl" {{if .S.NDL}}checked{{end}}> 国立国会図書館サーチで ISBN を探す（書影は Open Library・openBD から）</label>
+    <p class="note">要求が多いと HTTP 429 で断られます（断られたら 2 分休ませます）。</p>
+    <label><input type="checkbox" disabled {{if .Google}}checked{{end}}> Google Books{{if not .Google}}（使うには、サーバーの .env に GOOGLE_BOOKS_API_KEY を書きます）{{end}}</label>
+  </fieldset>
+  <button>保存</button>
+</form>
+{{template "foot"}}

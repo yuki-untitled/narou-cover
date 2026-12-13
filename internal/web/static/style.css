@@ -41,3 +41,10 @@ kbd { border: 1px solid var(--line); border-radius: 4px; padding: 0 4px; font: i
 .current, .grid li, .grid .pick { position: relative; }
 .size { position: absolute; right: 4px; top: 4px; background: rgba(0,0,0,.7); color: var(--ok); font-size: .7rem; padding: 0 5px; border-radius: 4px; pointer-events: none; }
 .size.small { color: var(--accent); }
+header { display: flex; justify-content: space-between; align-items: center; }
+.nav { color: var(--mute); }
+.settings fieldset { border: 1px solid var(--line); border-radius: 8px; margin: 0 0 16px; padding: 12px 16px; }
+.settings legend { padding: 0 6px; color: var(--mute); }
+.settings label { display: block; margin: 6px 0; }
+.settings input[type=checkbox], .settings input[type=radio] { min-width: 0; }
+.num { min-width: 0; width: 7em; }

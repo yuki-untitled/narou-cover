@@ -108,13 +108,35 @@ func TestRank(t *testing.T) {
 		{Title: "合本版 薬屋のひとりごと 1~4巻"},
 		{Title: "薬屋のひとりごと 2"},
 		{Title: "薬屋のひとりごと"},
+		{Title: "薬屋のひとりごと（3）"},
 	}
 	Rank(cs, "薬屋のひとりごと")
-	want := []string{"薬屋のひとりごと", "薬屋のひとりごと 2", "薬屋のひとりごと 10", "薬屋のひとりごと外伝小蘭回想録", "合本版 薬屋のひとりごと 1~4巻"}
+	want := []string{"薬屋のひとりごと", "薬屋のひとりごと外伝小蘭回想録", "合本版 薬屋のひとりごと 1~4巻", "薬屋のひとりごと 2", "薬屋のひとりごと（3）", "薬屋のひとりごと 10"}
 	for i, c := range cs {
 		if c.Title != want[i] {
 			t.Errorf("%d 番目: got %q want %q", i, c.Title, want[i])
 		}
+	}
+}
+
+// Google Books の「無職転生 ~蛇足編~ 2」のように、記号が入っても巻数の順に並ぶ
+func TestRankVolumesWithSymbols(t *testing.T) {
+	cs := []Candidate{
+		{Title: "無職転生 ~蛇足編~ 3"},
+		{Title: "無職転生 ~蛇足編~ 1"},
+		{Title: "無職転生 ~異世界行ったら本気だす~ 1"},
+		{Title: "無職転生 ~蛇足編~ 2"},
+		{Title: "無職転生 ~蛇足編~ 10"},
+	}
+	Rank(cs, "無職転生 蛇足編")
+	want := []string{"無職転生 ~蛇足編~ 1", "無職転生 ~蛇足編~ 2", "無職転生 ~蛇足編~ 3", "無職転生 ~蛇足編~ 10", "無職転生 ~異世界行ったら本気だす~ 1"}
+	for i, c := range cs {
+		if c.Title != want[i] {
+			t.Errorf("%d 番目: got %q want %q", i, c.Title, want[i])
+		}
+	}
+	if v := Volume("Re:ゼロから始める異世界生活 12", "Re:ゼロから始める異世界生活"); v != 12 {
+		t.Errorf("巻数 12 のはず: %d", v)
 	}
 }
 
@@ -206,5 +228,37 @@ func TestSearcherCoolsDownOn429(t *testing.T) {
 	s.Search(context.Background(), "C", "")
 	if p.calls != 4 {
 		t.Errorf("失敗した検索は次に問い合わせ直すはず: %d 回", p.calls)
+	}
+}
+
+// 実際の候補（2026-12-13 の「無職転生 蛇足編」の検索結果）で、1 → 2 → 3 → 4 の順になる
+func TestRankLiveTitles(t *testing.T) {
+	titles := []string{
+		"無職転生　～蛇足編～４", "無職転生　～蛇足編～４　グッズ付き特装版", "無職転生　〜蛇足編〜4", "無職転生　〜蛇足編〜2",
+		"無職転生　〜蛇足編〜1", "無職転生 ~蛇足編~2", "無職転生　〜蛇足編〜3　ジョブレス・レッドカーペット",
+		"無職転生 ~蛇足編~ 1", "無職転生", "無職転生 ~異世界行ったら本気だす~ 1",
+	}
+	var cs []Candidate
+	for _, s := range titles {
+		cs = append(cs, Candidate{Title: s})
+	}
+	Rank(cs, "無職転生 蛇足編")
+	var vols []int
+	for _, c := range cs[:7] {
+		vols = append(vols, Volume(c.Title, "無職転生 蛇足編"))
+	}
+	want := []int{1, 1, 2, 2, 3, 4, 4}
+	for i := range want {
+		if vols[i] != want[i] {
+			t.Fatalf("蛇足編の巻数の順が違う: %v（%v）", vols, cs)
+		}
+	}
+	if cs[7].Title != "無職転生　～蛇足編～４　グッズ付き特装版" && cs[6].Title != "無職転生　～蛇足編～４　グッズ付き特装版" {
+		t.Errorf("特装版は同じ巻の通常版の後ろのはず: %v", cs)
+	}
+	for _, c := range cs[8:] {
+		if strings.Contains(c.Title, "蛇足編") {
+			t.Errorf("蛇足編ではないものが後ろに来るはず: %v", cs)
+		}
 	}
 }

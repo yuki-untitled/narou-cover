@@ -15,6 +15,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+
+	"golang.org/x/text/unicode/norm"
 )
 
 // Candidate は、表紙の候補 1 件。
@@ -28,7 +31,7 @@ type Candidate struct {
 	// ThumbURL は、候補の一覧に出す小さい画像（空なら ImageURL をそのまま出す）。
 	// Google Books の大きい画像は 1 枚 1MB 近くあるので、一覧には小さいものを出す。
 	ThumbURL string
-	// MaxSize は、ImageURL で頼んだ大きさの上限（例: "1600×2400"）。元の画像がそれより小さいこともある。
+	// MaxSize は、一覧に出す画像が小さいときに、保存する画像の大きさを伝える文（例: "原寸で保存"）。
 	MaxSize string
 }
 
@@ -65,6 +68,8 @@ type Provider interface {
 // Searcher は、いくつかの Provider に同時に問い合わせ、結果をまとめる。
 type Searcher struct {
 	Providers []Provider
+	// Skip が true を返す検索先は使わない（画面の設定で止めたものなど）。
+	Skip func(Provider) bool
 
 	mu       sync.Mutex
 	cache    map[string]cached    // 検索先・タイトル・作者ごとの結果
@@ -136,6 +141,9 @@ func (s *Searcher) Search(ctx context.Context, title, author string) Result {
 	errs := make([]error, len(s.Providers))
 	var wg sync.WaitGroup
 	for i, p := range s.Providers {
+		if s.Skip != nil && s.Skip(p) {
+			continue
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
@@ -341,6 +349,7 @@ func (g Google) Search(ctx context.Context, title, author string) ([]Candidate, 
 		Items []struct {
 			VolumeInfo struct {
 				Title               string   `json:"title"`
+				Subtitle            string   `json:"subtitle"`
 				Authors             []string `json:"authors"`
 				Publisher           string   `json:"publisher"`
 				IndustryIdentifiers []struct {
@@ -362,12 +371,12 @@ func (g Google) Search(ctx context.Context, title, author string) ([]Candidate, 
 		if v.ImageLinks.Thumbnail == "" {
 			continue
 		}
-		img := googleImage(v.ImageLinks.Thumbnail, "w1600-h2400")
+		img := googleImage(v.ImageLinks.Thumbnail, "w6000-h9000") // 元の大きさ（Google が持っている一番大きいもの）
 		if img == "" {
 			continue
 		}
-		c := Candidate{Source: "google", Title: v.Title, Publisher: v.Publisher, ImageURL: img,
-			ThumbURL: googleImage(v.ImageLinks.Thumbnail, "w300-h450"), MaxSize: "1600×2400"}
+		c := Candidate{Source: "google", Title: strings.TrimSpace(v.Title + " " + v.Subtitle), Publisher: v.Publisher, ImageURL: img,
+			ThumbURL: googleImage(v.ImageLinks.Thumbnail, "w300-h450"), MaxSize: "原寸で保存"}
 		if len(v.Authors) > 0 {
 			c.Author = v.Authors[0]
 		}
@@ -381,35 +390,95 @@ func (g Google) Search(ctx context.Context, title, author string) ([]Candidate, 
 	return out, nil
 }
 
-var firstNumber = regexp.MustCompile(`[0-9]+`)
+var numberRe = regexp.MustCompile(`[0-9]+`)
 
-// Rank は、探したタイトルに近い順に並べる（同じタイトルなら巻数の小さい順）。
-// 完全に同じ → 先頭が同じ（「…1」「… 2」など）→ 含む → その他。
-func Rank(cs []Candidate, title string) {
-	key := Key(title)
-	score := func(c Candidate) (int, int) {
-		k := Key(c.Title)
-		vol := 1 << 30
-		rank := 3
-		switch {
-		case k == key:
-			rank, vol = 0, 0
-		case strings.HasPrefix(k, key):
-			rank = 1
-			if m := firstNumber.FindString(k[len(key):]); m != "" {
-				vol, _ = strconv.Atoi(m)
-			}
-		case strings.Contains(k, key):
-			rank = 2
+// bare は、文字と数字だけを残したもの（記号・空白・括弧の違いを無視して比べるため）。
+func bare(s string) string {
+	s = norm.NFKC.String(s)
+	var b strings.Builder
+	for _, r := range s {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			b.WriteRune(r)
 		}
-		return rank, vol
+	}
+	return b.String()
+}
+
+// Volume は、候補のタイトルの巻数（探したタイトルの後ろにある最初の数字）。無ければ 0。
+// 「1~4巻」のような合本は、最初の数字（1）になる。
+func Volume(candidate, query string) int {
+	// 記号は空白にして残す（「1~4」を「14」と読まないように）
+	spaced := []rune(strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsNumber(r) {
+			return r
+		}
+		return ' '
+	}, norm.NFKC.String(candidate)))
+	k, q := []rune(bare(candidate)), []rune(bare(query))
+	rest := string(spaced)
+	if i := strings.Index(string(k), string(q)); len(q) > 0 && i >= 0 {
+		// 文字と数字だけで数えて、探したタイトルの終わりの位置を spaced の中で探す
+		need := len([]rune(string(k)[:i])) + len(q)
+		for j, r := range spaced {
+			if need == 0 {
+				rest = string(spaced[j:])
+				break
+			}
+			if r != ' ' {
+				need--
+			}
+			if need == 0 && j == len(spaced)-1 {
+				rest = ""
+			}
+		}
+	}
+	m := numberRe.FindString(rest)
+	if m == "" {
+		return 0
+	}
+	n, err := strconv.Atoi(m)
+	if err != nil || n > 9999 {
+		return 0
+	}
+	return n
+}
+
+// Rank は、探した作品の候補を先に、その中は巻数の小さい順（巻数の無いもの → 1 → 2 → …）に並べる。
+// 同じ巻なら、通常版（タイトル + 巻数だけ）を、特装版・副題付きより先にする。
+// 探したタイトルを含まないもの（別の作品・タイトルの違う版）は後ろに回す。
+func Rank(cs []Candidate, title string) {
+	q := bare(title)
+	type score struct{ series, vol, extra int }
+	scoreOf := func(c Candidate) score {
+		k := bare(c.Title)
+		if q == "" || !strings.Contains(k, q) {
+			return score{1, Volume(c.Title, title), 1}
+		}
+		extra := 1
+		if strings.TrimRight(strings.TrimSuffix(k, "巻"), "0123456789") == q {
+			extra = 0
+		}
+		return score{0, Volume(c.Title, title), extra}
 	}
 	sort.SliceStable(cs, func(a, b int) bool {
-		ra, va := score(cs[a])
-		rb, vb := score(cs[b])
-		if ra != rb {
-			return ra < rb
+		x, y := scoreOf(cs[a]), scoreOf(cs[b])
+		if x.series != y.series {
+			return x.series < y.series
 		}
-		return va < vb
+		if x.vol != y.vol {
+			return x.vol < y.vol
+		}
+		return x.extra < y.extra
 	})
+}
+
+// Active は、今使う検索先の数（Skip で止めたものを除く）。
+func (s *Searcher) Active() int {
+	n := 0
+	for _, p := range s.Providers {
+		if s.Skip == nil || !s.Skip(p) {
+			n++
+		}
+	}
+	return n
 }

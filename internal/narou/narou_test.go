@@ -2,9 +2,11 @@ package narou
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"image"
 	"image/color"
+	"image/jpeg"
 	"io"
 	"net"
 	"net/http"
@@ -101,12 +103,14 @@ func TestSubdirName(t *testing.T) {
 	}
 }
 
-func testImage() image.Image {
+func testImage() []byte {
 	img := image.NewRGBA(image.Rect(0, 0, 300, 450))
 	for x := 0; x < 300; x++ {
 		img.Set(x, 10, color.RGBA{255, 0, 0, 255})
 	}
-	return img
+	var b bytes.Buffer
+	jpeg.Encode(&b, img, nil)
+	return b.Bytes()
 }
 
 func TestSaveCover(t *testing.T) {

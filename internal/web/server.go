@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
-	"image"
 	"io"
 	"io/fs"
 	"log"
@@ -22,6 +21,7 @@ import (
 	"github.com/yuki-untitled/narou-cover/internal/imgutil"
 	"github.com/yuki-untitled/narou-cover/internal/narou"
 	"github.com/yuki-untitled/narou-cover/internal/search"
+	"github.com/yuki-untitled/narou-cover/internal/settings"
 )
 
 //go:embed templates/*.html
@@ -43,12 +43,20 @@ type Server struct {
 	Fetch func(ctx context.Context, rawURL string) (io.ReadCloser, string, error)
 	// FetchPublic は、貼り付けられた URL から画像を取ってくる（インターネット上の先だけ）。
 	FetchPublic func(ctx context.Context, rawURL string) (io.ReadCloser, string, error)
+	// Settings は、画面で変えられる設定（表紙の縦の上限など）。
+	Settings *settings.Store
 
 	tmpl *template.Template
 }
 
 func New(root string, conv Converter, s *search.Searcher) *Server {
 	srv := &Server{Root: root, Converter: conv, Searcher: s, Fetch: fetchAllowed, FetchPublic: fetchPublic}
+	srv.Settings, _ = settings.Open("", settings.Settings{NDL: true}) // main で、ファイルに保存するものに差し替える
+	// 国立国会図書館サーチは、画面の設定で止められる
+	s.Skip = func(p search.Provider) bool {
+		_, isNDL := p.(search.NDL)
+		return isNDL && !srv.Settings.Get().NDL
+	}
 	srv.tmpl = template.Must(template.New("").Funcs(template.FuncMap{
 		"proxy": func(u string) string { return "/proxy?u=" + url.QueryEscape(u) },
 	}).ParseFS(templateFS, "templates/*.html"))
@@ -65,6 +73,8 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /novels/{id}/candidates", s.candidates)
 	mux.HandleFunc("POST /novels/{id}/cover", s.setCover)
 	mux.HandleFunc("GET /proxy", s.proxy)
+	mux.HandleFunc("GET /settings", s.settingsPage)
+	mux.HandleFunc("POST /settings", s.saveSettings)
 	return sameOrigin(mux)
 }
 
@@ -235,6 +245,11 @@ func (s *Server) candidates(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
+	if s.Searcher.Active() == 0 {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		io.WriteString(w, `<p class="note">自動で探す先がありません。<a href="/settings">設定</a>で国立国会図書館サーチを使うようにするか、サーバーの .env に GOOGLE_BOOKS_API_KEY を書いてください。</p>`)
+		return
+	}
 	title := strings.TrimSpace(r.URL.Query().Get("title"))
 	author := strings.TrimSpace(r.URL.Query().Get("author"))
 	if title == "" {
@@ -276,16 +291,16 @@ func (s *Server) setCover(w http.ResponseWriter, r *http.Request) {
 		s.result(w, it, fmt.Errorf("送られた内容を読めません: %w", err))
 		return
 	}
-	img, err := s.sourceImage(r, items)
+	cover, err := s.sourceImage(r, items)
 	if err != nil {
 		s.result(w, it, err)
 		return
 	}
-	if err := narou.SaveCover(it.Novel, img); err != nil {
+	if err := narou.SaveCover(it.Novel, cover.JPEG); err != nil {
 		s.result(w, it, fmt.Errorf("表紙を保存できません: %w", err))
 		return
 	}
-	size := fmt.Sprintf("%d×%d", img.Bounds().Dx(), img.Bounds().Dy())
+	size := fmt.Sprintf("%d×%d", cover.Width, cover.Height)
 	log.Printf("cover saved: %d %s (%s)", it.ID, it.Title, size)
 	if err := s.Converter.Convert(r.Context(), it.ID); err != nil {
 		s.result(w, it, fmt.Errorf("表紙は保存しましたが、変換を頼めませんでした（narou の画面から変換してください）: %w", err))
@@ -294,14 +309,14 @@ func (s *Server) setCover(w http.ResponseWriter, r *http.Request) {
 	s.render(w, "result.html", map[string]any{"Item": it, "Size": size, "Now": time.Now().Unix()})
 }
 
-func (s *Server) sourceImage(r *http.Request, items []item) (image.Image, error) {
+func (s *Server) sourceImage(r *http.Request, items []item) (*imgutil.Cover, error) {
 	if u := r.FormValue("url"); u != "" {
 		body, _, err := s.Fetch(r.Context(), u)
 		if err != nil {
 			return nil, err
 		}
 		defer body.Close()
-		return imgutil.Decode(body)
+		return imgutil.Decode(body, s.Settings.Get().MaxHeight)
 	}
 	if u := strings.TrimSpace(r.FormValue("image_url")); u != "" {
 		body, _, err := s.FetchPublic(r.Context(), u)
@@ -309,7 +324,7 @@ func (s *Server) sourceImage(r *http.Request, items []item) (image.Image, error)
 			return nil, err
 		}
 		defer body.Close()
-		return imgutil.Decode(body)
+		return imgutil.Decode(body, s.Settings.Get().MaxHeight)
 	}
 	if from := r.FormValue("from"); from != "" {
 		id, _ := strconv.Atoi(from)
@@ -324,7 +339,7 @@ func (s *Server) sourceImage(r *http.Request, items []item) (image.Image, error)
 					return nil, err
 				}
 				defer f.Close()
-				return imgutil.Decode(f)
+				return imgutil.Decode(f, s.Settings.Get().MaxHeight)
 			}
 		}
 		return nil, errNotFound
@@ -336,7 +351,7 @@ func (s *Server) sourceImage(r *http.Request, items []item) (image.Image, error)
 				return nil, err
 			}
 			defer f.Close()
-			return imgutil.Decode(f)
+			return imgutil.Decode(f, s.Settings.Get().MaxHeight)
 		}
 	}
 	return nil, errors.New("表紙にする画像が選ばれていません")
@@ -429,4 +444,38 @@ func (s *Server) hasGoogle() bool {
 		}
 	}
 	return false
+}
+
+// --- 設定 ---------------------------------------------------------------
+
+func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
+	s.render(w, "settings.html", map[string]any{"S": s.Settings.Get(), "Google": s.hasGoogle(), "Saved": r.URL.Query().Has("saved")})
+}
+
+func (s *Server) saveSettings(w http.ResponseWriter, r *http.Request) {
+	cur := s.Settings.Get()
+	next := cur
+	h := strings.TrimSpace(r.FormValue("max_height"))
+	if r.FormValue("limit") != "on" || h == "" {
+		next.MaxHeight = 0
+	} else {
+		n, err := strconv.Atoi(h)
+		if err != nil {
+			s.renderSettingsError(w, cur, errors.New("縦の上限は数字で入れてください"))
+			return
+		}
+		next.MaxHeight = n
+	}
+	next.NDL = r.FormValue("ndl") == "on"
+	if err := s.Settings.Set(next); err != nil {
+		s.renderSettingsError(w, next, err)
+		return
+	}
+	log.Printf("settings: %+v", next)
+	http.Redirect(w, r, "/settings?saved", http.StatusSeeOther)
+}
+
+func (s *Server) renderSettingsError(w http.ResponseWriter, cur settings.Settings, err error) {
+	w.WriteHeader(http.StatusBadRequest)
+	s.render(w, "settings.html", map[string]any{"S": cur, "Google": s.hasGoogle(), "Err": err})
 }

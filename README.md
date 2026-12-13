@@ -11,7 +11,7 @@ A small web app to add cover images to novels downloaded with narou.rb.
 - **同じ作者の表紙を使う**。番外編・外伝に、本編の表紙をそのまま使える
 - **画像の URL を貼り付ける**。ブラウザで見つけた書影の URL から取ってくる（インターネット上の画像だけ。LAN の中やサーバー自身は指せない）
 - **手元の画像を使う**（JPEG・PNG・WebP・GIF）
-- 選んだら `cover.jpg` として保存し（縦 2400px を超える画像は縮める）、narou の Web UI の API で**変換し直す**
+- 選んだら `cover.jpg` として保存し（標準では大きさを変えず、元が JPEG ならそのままのデータで保存する。`COVER_MAX_HEIGHT` で縦の上限を決められる）、narou の Web UI の API で**変換し直す**
 - **重複の一覧**。作者の名前の変更やタイトルの宣伝の書き換えで、同じ作品が別のフォルダに保存されているものを並べる
 
 ## 書影の検索先
@@ -19,7 +19,7 @@ A small web app to add cover images to novels downloaded with narou.rb.
 | 検索先 | 設定 | 画像の大きさ |
 |---|---|---|
 | 国立国会図書館サーチ | 不要 | 小さい（約 200×285px） |
-| Google Books | `GOOGLE_BOOKS_API_KEY` | **大きい**（最大 1600×2400。表紙の全体）。キーが無いとすぐ制限される |
+| Google Books | `GOOGLE_BOOKS_API_KEY` | **大きい**（Google が持っている原寸。例: 1758×2500）。キーが無いとすぐ制限される |
 
 国立国会図書館の書影は小さいので、Kindle などで読むなら、大きい画像を「画像の URL を貼り付ける」か「手元の画像を使う」で選ぶのがおすすめです。
 
@@ -33,6 +33,7 @@ narou.rb を Docker で動かしていて、narou の Web UI（`narou web`）が
 git clone https://github.com/yuki-untitled/narou-cover.git
 cd narou-cover
 cp .env.example .env    # NAROU_DIR などを書く
+mkdir -p data           # 画面で変えた設定の置き場所（先に作らないと、Docker が root の持ち主で作ってしまう）
 docker compose up -d --build
 ```
 
@@ -44,6 +45,10 @@ docker compose up -d --build
 | `NAROU_NETWORK` | narou のコンテナが入っている Docker のネットワーク | `narou_default` |
 | `NAROU_URL` | そのネットワークの中での narou の Web UI の URL | `http://narou:33000` |
 | `GOOGLE_BOOKS_API_KEY` | 任意。Google Books でも探す | — |
+| `NDL_SEARCH` | 国立国会図書館サーチを使うかの最初の値（`off` で使わない）。画面の「設定」で変えられる | `on` |
+| `COVER_MAX_HEIGHT` | 表紙の縦の上限（px）の最初の値。`0` なら縮めない。画面の「設定」で変えられる | `0` |
+
+この 2 つは、画面の「設定」で変えると `data/settings.json` に保存され、そちらが優先されます。
 | `UID` / `GID` | 動かすユーザー。narou と同じにする（表紙のファイルの持ち主になる） | `1000` |
 | `HOST_BIND` / `HOST_PORT` | ホスト側で受け付けるアドレスとポート | `127.0.0.1` / `8090` |
 

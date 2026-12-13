@@ -1,10 +1,7 @@
 package narou
 
 import (
-	"bytes"
 	"errors"
-	"image"
-	"image/jpeg"
 	"os"
 	"path/filepath"
 )
@@ -23,26 +20,22 @@ func CoverPath(n Novel) string {
 	return ""
 }
 
-// SaveCover は、表紙を cover.jpg として保存する。
+// SaveCover は、JPEG のデータを cover.jpg として保存する。
 // 書きかけのファイルを narou.rb に読ませないよう、一時ファイルに書いてから名前を変える。
 // ほかの名前（cover.png など）の表紙は消す（どれが使われるか迷わないように）。
-func SaveCover(n Novel, img image.Image) error {
+func SaveCover(n Novel, jpegData []byte) error {
 	if n.Dir == "" {
 		return errors.New("小説のフォルダが分かりません")
 	}
 	if st, err := os.Stat(n.Dir); err != nil || !st.IsDir() {
 		return errors.New("小説のフォルダがありません: " + n.Dir)
 	}
-	var buf bytes.Buffer
-	if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: 90}); err != nil {
-		return err
-	}
 	tmp, err := os.CreateTemp(n.Dir, ".cover-*.jpg")
 	if err != nil {
 		return err
 	}
 	defer os.Remove(tmp.Name())
-	if _, err := tmp.Write(buf.Bytes()); err != nil {
+	if _, err := tmp.Write(jpegData); err != nil {
 		tmp.Close()
 		return err
 	}

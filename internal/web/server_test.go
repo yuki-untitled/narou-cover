@@ -265,3 +265,44 @@ func TestHostAllowed(t *testing.T) {
 		}
 	}
 }
+
+func TestSettingsPage(t *testing.T) {
+	s, _, prov, _ := setup(t)
+	h := s.Handler()
+	if rec := do(t, h, "GET", "/settings", nil, ""); rec.Code != 200 || !strings.Contains(rec.Body.String(), "縦の上限") {
+		t.Fatalf("設定の画面が出ない: %d", rec.Code)
+	}
+	rec := do(t, h, "POST", "/settings", url.Values{"limit": {"on"}, "max_height": {"1600"}}, "")
+	if rec.Code != http.StatusSeeOther {
+		t.Fatalf("保存したら設定の画面に戻るはず: %d %s", rec.Code, rec.Body.String())
+	}
+	if got := s.Settings.Get(); got.MaxHeight != 1600 || got.NDL {
+		t.Errorf("保存した値が違う（チェックの無い NDL は止めるはず）: %+v", got)
+	}
+	// 止めた検索先には問い合わせない（このテストの偽の検索先は NDL ではないので、呼ばれる）
+	prov.calls = nil
+	do(t, h, "GET", "/novels/2/candidates?title=x", nil, "")
+	if len(prov.calls) == 0 {
+		t.Error("NDL 以外の検索先は呼ばれるはず")
+	}
+	// 上限より大きい画像を縮めて保存する
+	s.FetchPublic = func(_ context.Context, raw string) (io.ReadCloser, string, error) {
+		return io.NopCloser(bytes.NewReader(pngBytes(1000, 2000))), "image/png", nil
+	}
+	rec = do(t, h, "POST", "/novels/3/cover", url.Values{"image_url": {"https://example.com/a.png"}}, "")
+	if !strings.Contains(rec.Body.String(), "800×1600") {
+		t.Errorf("縦 1600 に縮めて保存するはず: %s", rec.Body.String())
+	}
+	// 不正な値は断る
+	rec = do(t, h, "POST", "/settings", url.Values{"limit": {"on"}, "max_height": {"50"}, "ndl": {"on"}}, "")
+	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "200px 以上") {
+		t.Errorf("小さすぎる上限は断るはず: %d", rec.Code)
+	}
+	if s.Settings.Get().MaxHeight != 1600 {
+		t.Error("断ったときは前の設定のまま")
+	}
+	do(t, h, "POST", "/settings", url.Values{"limit": {"off"}, "max_height": {"1600"}, "ndl": {"on"}}, "")
+	if got := s.Settings.Get(); got.MaxHeight != 0 || !got.NDL {
+		t.Errorf("「縮めない」と NDL を戻せるはず: %+v", got)
+	}
+}

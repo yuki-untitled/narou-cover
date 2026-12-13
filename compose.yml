@@ -7,9 +7,13 @@ services:
       NAROU_ROOT: /narou
       NAROU_URL: ${NAROU_URL:-http://narou:33000}
       GOOGLE_BOOKS_API_KEY: ${GOOGLE_BOOKS_API_KEY:-}
+      NDL_SEARCH: ${NDL_SEARCH:-on}
+      COVER_MAX_HEIGHT: ${COVER_MAX_HEIGHT:-0}
+      DATA_DIR: /data
     user: "${UID:-1000}:${GID:-1000}"     # narou と同じ持ち主にする
     volumes:
       - ${NAROU_DIR:?narou の作業フォルダ（.narou と 小説データ がある場所）を NAROU_DIR に書く}:/narou
+      - ./data:/data                       # 画面で変えた設定（settings.json）。先に mkdir data しておく
     ports:
       - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8090}:8080"
     networks:

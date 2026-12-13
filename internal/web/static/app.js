@@ -14,7 +14,7 @@
     }
     if (img.dataset.max) {
       // 一覧には小さい画像を出している。保存するときは大きい画像（この大きさまで）を取ってくる
-      tag.textContent = `最大 ${img.dataset.max}`;
+      tag.textContent = img.dataset.max;
       tag.classList.remove("small");
       return;
     }
