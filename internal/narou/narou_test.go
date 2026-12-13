@@ -1,10 +1,12 @@
 package narou
 
 import (
+	"bufio"
 	"context"
 	"image"
 	"image/color"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -170,5 +172,26 @@ func TestConvert(t *testing.T) {
 	defer bad.Close()
 	if err := NewClient(bad.URL).Convert(context.Background(), 0); err == nil {
 		t.Error("403 のときは失敗を返すはず")
+	}
+}
+
+// narou の「同時実行」がオンのとき、/api/convert は「HTTP/1.1 0」を返す。成功として扱う
+func TestConvertStatusZero(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		bufio.NewReader(conn).ReadString('\n')
+		conn.Write([]byte("HTTP/1.1 0 \r\nContent-Length: 0\r\nConnection: close\r\n\r\n"))
+	}()
+	if err := NewClient("http://"+ln.Addr().String()).Convert(context.Background(), 1); err != nil {
+		t.Errorf("ステータス 0 は成功として扱うはず: %v", err)
 	}
 }

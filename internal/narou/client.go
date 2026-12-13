@@ -40,6 +40,12 @@ func (c *Client) Convert(ctx context.Context, ids ...int) error {
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
 	res, err := c.HTTP.Do(req)
 	if err != nil {
+		// narou の設定で「同時実行」がオンだと、/api/convert は変換コマンドの終了コード（成功なら 0）を
+		// そのまま返し、Sinatra がそれを HTTP のステータスにするので「HTTP/1.1 0」という応答になる。
+		// 受け付けられているので、成功として扱う。
+		if strings.Contains(err.Error(), `malformed HTTP status code "0"`) {
+			return nil
+		}
 		return fmt.Errorf("narou に繋がりません: %w", err)
 	}
 	defer res.Body.Close()
