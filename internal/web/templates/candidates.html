@@ -1,0 +1,20 @@
+{{range .Result.Errors}}<p class="warn">{{.}}</p>{{end}}
+{{if .Result.Candidates}}
+<p class="note">「{{.UsedTitle}}」{{if .UsedAuthor}}（作者 {{.UsedAuthor}}）{{end}}で {{len .Result.Candidates}} 件。押すと、その画像を表紙にして変換し直します。</p>
+<ul class="grid">
+{{range .Result.Candidates}}
+  <li>
+    <form hx-post="/novels/{{$.Item.ID}}/cover" hx-target="#result" hx-confirm="この画像を表紙にしますか？">
+      <input type="hidden" name="url" value="{{.ImageURL}}">
+      <button class="pick">
+        <img src="{{proxy .ImageURL}}" alt="" loading="lazy" onerror="this.closest('li').remove()">
+        <span class="title">{{.Title}}</span>
+        <span class="meta">{{.Author}}{{if .Publisher}} ・ {{.Publisher}}{{end}}{{if .ISBN}} ・ {{.ISBN}}{{end}} ・ {{.Source}}</span>
+      </button>
+    </form>
+  </li>
+{{end}}
+</ul>
+{{else}}
+<p class="note">「{{.UsedTitle}}」では見つかりませんでした。タイトルを短くするか、書籍版のタイトルで探してください。</p>
+{{end}}

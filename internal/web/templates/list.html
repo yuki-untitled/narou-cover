@@ -1,0 +1,22 @@
+{{template "head" "一覧"}}
+<nav class="tabs">
+  <a href="/?filter=nocover" {{if eq .Filter "nocover"}}class="on"{{end}}>表紙なし（{{.NoCover}}）</a>
+  <a href="/?filter=cover" {{if eq .Filter "cover"}}class="on"{{end}}>表紙あり（{{.Covered}}）</a>
+  <a href="/?filter=dup" {{if eq .Filter "dup"}}class="on"{{end}}>重複（{{.Dups}}）</a>
+  <a href="/?filter=all" {{if eq .Filter "all"}}class="on"{{end}}>すべて（{{.Total}}）</a>
+</nav>
+{{if eq .Filter "dup"}}<p class="note">作者の名前の変更などで、同じ作品が何度も保存されているようです。不要なものは narou の画面で削除してください。</p>{{end}}
+<ul class="grid">
+{{range .Items}}
+  <li>
+    <a href="/novels/{{.ID}}">
+      {{template "thumb" .}}
+      <span class="title">{{.Title}}</span>
+      <span class="meta">{{.Author}} ・ {{.Sitename}}{{if gt .DupCount 1}} ・ <b class="dup">重複 {{.DupCount}}</b>{{end}}</span>
+    </a>
+  </li>
+{{else}}
+  <li class="empty">ありません</li>
+{{end}}
+</ul>
+{{template "foot"}}

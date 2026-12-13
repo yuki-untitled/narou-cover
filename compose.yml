@@ -1,0 +1,22 @@
+# narou の compose と同じマシンで動かす。narou のネットワーク（narou_default）に入り、
+# narou の作業フォルダを読み書きする（表紙を置くため）。
+services:
+  narou-cover:
+    build: .
+    environment:
+      NAROU_ROOT: /narou
+      NAROU_URL: ${NAROU_URL:-http://narou:33000}
+      GOOGLE_BOOKS_API_KEY: ${GOOGLE_BOOKS_API_KEY:-}
+    user: "${UID:-1000}:${GID:-1000}"     # narou と同じ持ち主にする
+    volumes:
+      - ${NAROU_DIR:?narou の作業フォルダ（.narou と 小説データ がある場所）を NAROU_DIR に書く}:/narou
+    ports:
+      - "${HOST_BIND:-127.0.0.1}:${HOST_PORT:-8090}:8080"
+    networks:
+      - narou
+    restart: unless-stopped
+
+networks:
+  narou:
+    name: ${NAROU_NETWORK:-narou_default}
+    external: true

@@ -1,0 +1,6 @@
+{{if .Err}}
+<p class="warn">{{.Err}}</p>
+{{else}}
+<p class="ok">表紙を保存して、変換を頼みました。変換が終わると、EPUB に表紙が入ります（進み具合は narou の画面で見られます）。</p>
+<div id="current" hx-swap-oob="true"><img src="/cover/{{.Item.ID}}?v={{.Now}}" alt=""></div>
+{{end}}

@@ -1,0 +1,21 @@
+{{define "head"}}<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.}} - narou-cover</title>
+<link rel="stylesheet" href="/static/style.css">
+<script src="/static/htmx.min.js" defer></script>
+</head>
+<body>
+<header><a href="/" class="logo">narou-cover</a></header>
+<main>
+{{end}}
+
+{{define "foot"}}
+</main>
+</body>
+</html>
+{{end}}
+
+{{define "thumb"}}{{if .HasCover}}<img src="/cover/{{.ID}}?v={{.Version}}" alt="" loading="lazy">{{else}}<div class="nocover">表紙なし</div>{{end}}{{end}}

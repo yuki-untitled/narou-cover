@@ -1,0 +1,47 @@
+{{template "head" .Item.Title}}
+<section class="novel">
+  <div class="current" id="current">{{template "thumb" .Item}}</div>
+  <div>
+    <h1>{{.Item.Title}}</h1>
+    <p class="meta">{{.Item.Author}} ・ {{.Item.Sitename}} ・ ID {{.Item.ID}}{{if .Item.TocURL}} ・ <a href="{{.Item.TocURL}}" target="_blank" rel="noopener">掲載ページ</a>{{end}}</p>
+    <div id="result"></div>
+  </div>
+</section>
+
+<h2>書籍版の書影を探す</h2>
+<form class="search" hx-get="/novels/{{.Item.ID}}/candidates" hx-target="#candidates" hx-indicator="#searching">
+  <label>タイトル <input name="title" value="{{.Query}}"></label>
+  <label>作者 <input name="author" value="{{.Author}}"></label>
+  <button>探す</button>
+  <span id="searching" class="htmx-indicator">探しています…</span>
+</form>
+<div id="candidates" hx-get="/novels/{{.Item.ID}}/candidates?title={{urlquery .Query}}&author={{urlquery .Author}}" hx-trigger="load" hx-indicator="#searching"></div>
+
+{{if .Siblings}}
+<h2>同じ作者の表紙を使う</h2>
+<p class="note">番外編・外伝などに、本編の表紙をそのまま使えます。</p>
+<ul class="grid small">
+{{range .Siblings}}
+  <li>
+    <form hx-post="/novels/{{$.Item.ID}}/cover" hx-target="#result" hx-confirm="「{{.Title}}」の表紙を使いますか？">
+      <input type="hidden" name="from" value="{{.ID}}">
+      <button class="pick">{{template "thumb" .}}<span class="title">{{.Title}}</span></button>
+    </form>
+  </li>
+{{end}}
+</ul>
+{{end}}
+
+<h2>画像の URL を貼り付ける</h2>
+<p class="note">ブラウザで見つけた書影を右クリック →「画像のアドレスをコピー」して貼り付けます。インターネット上の画像だけを受け付けます。</p>
+<form class="search" hx-post="/novels/{{.Item.ID}}/cover" hx-target="#result">
+  <label>画像の URL <input name="image_url" type="url" placeholder="https://…/cover.jpg" required></label>
+  <button>この画像にする</button>
+</form>
+
+<h2>手元の画像を使う</h2>
+<form hx-post="/novels/{{.Item.ID}}/cover" hx-target="#result" hx-encoding="multipart/form-data">
+  <input type="file" name="file" accept="image/*" required>
+  <button>この画像にする</button>
+</form>
+{{template "foot"}}
