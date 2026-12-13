@@ -3,6 +3,8 @@ package search
 import (
 	"context"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -260,5 +262,29 @@ func TestRankLiveTitles(t *testing.T) {
 		if strings.Contains(c.Title, "蛇足編") {
 			t.Errorf("蛇足編ではないものが後ろに来るはず: %v", cs)
 		}
+	}
+}
+
+func TestSearcherCoolsDownOnTimeout(t *testing.T) {
+	p := &countingProvider{err: ErrTimeout}
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	s := &Searcher{Providers: []Provider{p}, now: func() time.Time { return now }}
+	s.Search(context.Background(), "A", "")
+	r := s.Search(context.Background(), "B", "")
+	if p.calls != 1 || len(r.Errors) != 1 || !strings.Contains(r.Errors[0], "時間切れ") || !strings.Contains(r.Errors[0], "休ませています") {
+		t.Errorf("時間切れのあとも休ませるはず: %d 回 %v", p.calls, r.Errors)
+	}
+}
+
+func TestGetBodyTimeoutMessage(t *testing.T) {
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		<-r.Context().Done()
+	}))
+	defer ts.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, err := getBody(ctx, ts.URL+"/very/long/url?q=x")
+	if !errors.Is(err, ErrTimeout) || strings.Contains(err.Error(), "very/long") {
+		t.Errorf("時間切れは短い文で返すはず: %v", err)
 	}
 }

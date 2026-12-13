@@ -48,3 +48,4 @@ header { display: flex; justify-content: space-between; align-items: center; }
 .settings label { display: block; margin: 6px 0; }
 .settings input[type=checkbox], .settings input[type=radio] { min-width: 0; }
 .num { min-width: 0; width: 7em; }
+.logo { display: inline-flex; align-items: center; gap: 8px; }

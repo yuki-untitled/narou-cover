@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -72,9 +73,14 @@ type Searcher struct {
 	Skip func(Provider) bool
 
 	mu       sync.Mutex
-	cache    map[string]cached    // 検索先・タイトル・作者ごとの結果
-	cooldown map[string]time.Time // 429 を返した検索先を、この時刻まで休ませる
-	now      func() time.Time     // テストで差し替える
+	cache    map[string]cached  // 検索先・タイトル・作者ごとの結果
+	cooldown map[string]cooling // 429・時間切れの検索先を、しばらく休ませる
+	now      func() time.Time   // テストで差し替える
+}
+
+type cooling struct {
+	until  time.Time
+	reason error
 }
 
 type cached struct {
@@ -92,6 +98,9 @@ const (
 // ErrRateLimited は、検索先が 429 を返したことを表す。
 var ErrRateLimited = errors.New("要求が多すぎると断られました（HTTP 429）")
 
+// ErrTimeout は、検索先が時間内に答えなかったことを表す。
+var ErrTimeout = errors.New("応答がありませんでした（時間切れ）")
+
 func (s *Searcher) clock() time.Time {
 	if s.now != nil {
 		return s.now()
@@ -107,8 +116,8 @@ func (s *Searcher) lookup(key, name string) (cs []Candidate, err error, ok bool)
 	if c, hit := s.cache[key]; hit && now.Before(c.exp) {
 		return c.cs, nil, true
 	}
-	if until, hit := s.cooldown[name]; hit && now.Before(until) {
-		return nil, fmt.Errorf("%w。あと %d 秒ほど休ませています", ErrRateLimited, int(until.Sub(now).Seconds())+1), true
+	if c, hit := s.cooldown[name]; hit && now.Before(c.until) {
+		return nil, fmt.Errorf("%w。あと %d 秒ほど休ませています", c.reason, int(c.until.Sub(now).Seconds())+1), true
 	}
 	return nil, nil, false
 }
@@ -118,13 +127,15 @@ func (s *Searcher) remember(key, name string, cs []Candidate, err error) {
 	defer s.mu.Unlock()
 	if s.cache == nil {
 		s.cache = map[string]cached{}
-		s.cooldown = map[string]time.Time{}
+		s.cooldown = map[string]cooling{}
 	}
 	switch {
 	case err == nil:
 		s.cache[key] = cached{cs: cs, exp: s.clock().Add(CacheTTL)}
 	case errors.Is(err, ErrRateLimited):
-		s.cooldown[name] = s.clock().Add(Cooldown)
+		s.cooldown[name] = cooling{s.clock().Add(Cooldown), ErrRateLimited}
+	case errors.Is(err, ErrTimeout):
+		s.cooldown[name] = cooling{s.clock().Add(Cooldown), ErrTimeout}
 	}
 }
 
@@ -175,7 +186,8 @@ func (s *Searcher) Search(ctx context.Context, title, author string) Result {
 	return out
 }
 
-var httpClient = &http.Client{Timeout: 15 * time.Second}
+// httpClient は、検索の API を呼ぶ。答えが遅い検索先で、ほかの検索先の結果まで待たせないよう短めにする。
+var httpClient = &http.Client{Timeout: 8 * time.Second}
 
 func getBody(ctx context.Context, u string) ([]byte, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u, nil)
@@ -185,6 +197,15 @@ func getBody(ctx context.Context, u string) ([]byte, error) {
 	req.Header.Set("User-Agent", "narou-cover")
 	res, err := httpClient.Do(req)
 	if err != nil {
+		// 長い URL を画面に出さないよう、中身だけを返す
+		var ne net.Error
+		if errors.As(err, &ne) && ne.Timeout() || errors.Is(err, context.DeadlineExceeded) {
+			return nil, ErrTimeout
+		}
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			return nil, fmt.Errorf("繋がりません: %w", ue.Err)
+		}
 		return nil, err
 	}
 	defer res.Body.Close()
