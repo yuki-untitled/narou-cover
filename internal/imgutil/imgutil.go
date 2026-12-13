@@ -18,8 +18,8 @@ import (
 // MaxBytes は、受け付ける画像の大きさの上限。
 const MaxBytes = 15 << 20
 
-// MaxHeight より縦に大きい画像は縮める（EPUB の表紙として十分な大きさ）。
-const MaxHeight = 1600
+// MaxHeight より縦に大きい画像は縮める（大きい電子書籍リーダーの画面でも十分な大きさ）。
+const MaxHeight = 2400
 
 // MinHeight より縦に小さい画像は、表紙には小さすぎるとして断る。
 const MinHeight = 200

@@ -7,7 +7,7 @@
     <form hx-post="/novels/{{$.Item.ID}}/cover" hx-target="#result" hx-confirm="この画像を表紙にしますか？">
       <input type="hidden" name="url" value="{{.ImageURL}}">
       <button class="pick">
-        <img src="{{proxy .ImageURL}}" alt="" loading="lazy" onerror="this.closest('li').remove()">
+        <img src="{{proxy .Thumb}}" alt="" loading="lazy" onerror="this.closest('li').remove()"{{if .MaxSize}} data-max="{{.MaxSize}}"{{end}}>
         <span class="title">{{.Title}}</span>
         <span class="meta">{{.Author}}{{if .Publisher}} ・ {{.Publisher}}{{end}}{{if .ISBN}} ・ {{.ISBN}}{{end}} ・ {{.Source}}</span>
       </button>

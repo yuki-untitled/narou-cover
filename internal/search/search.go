@@ -18,12 +18,41 @@ import (
 
 // Candidate は、表紙の候補 1 件。
 type Candidate struct {
-	Source    string // ndl / google
+	Source    string // openlibrary / openbd / google
 	Title     string
 	Author    string
 	Publisher string
 	ISBN      string
-	ImageURL  string // 画像の取得元（サーバーが取ってくる）
+	ImageURL  string // 表紙にする画像の取得元（サーバーが取ってくる）
+	// ThumbURL は、候補の一覧に出す小さい画像（空なら ImageURL をそのまま出す）。
+	// Google Books の大きい画像は 1 枚 1MB 近くあるので、一覧には小さいものを出す。
+	ThumbURL string
+	// MaxSize は、ImageURL で頼んだ大きさの上限（例: "1600×2400"）。元の画像がそれより小さいこともある。
+	MaxSize string
+}
+
+// Thumb は、一覧に出す画像の URL。
+func (c Candidate) Thumb() string {
+	if c.ThumbURL != "" {
+		return c.ThumbURL
+	}
+	return c.ImageURL
+}
+
+// googleImage は、Google Books の画像の URL を、決めた大きさの枠に収まる画像の URL にする。
+// zoom=3 などは小さいうえに下が切れることがあるが、fife=w…-h… で頼むと、縦横比を保ったまま全体が返る。
+// edge=curl（ページがめくれた飾り）も外す。
+func googleImage(raw, fife string) string {
+	u, err := url.Parse(strings.Replace(raw, "http://", "https://", 1))
+	if err != nil {
+		return ""
+	}
+	q := u.Query()
+	q.Del("zoom")
+	q.Del("edge")
+	q.Set("fife", fife)
+	u.RawQuery = q.Encode()
+	return u.String()
 }
 
 // Provider は、表紙の候補を探す先。
@@ -106,11 +135,14 @@ func digits(s string) string {
 
 // --- 国立国会図書館サーチ（キー不要）-------------------------------------
 
-// NDL は、国立国会図書館サーチの OpenSearch で本を探し、ISBN から書影を引く。
-// 書影は Referer を付けないと断られるので、サーバーが取ってくる（ImageURL を直接ブラウザに出さない）。
+// NDL は、国立国会図書館サーチの OpenSearch で本を探して ISBN を集め、
+// その ISBN で Open Library と openBD の書影を引く。
+// 国立国会図書館サーチの書影 API（/thumbnail/）は 2026-03-31 に終了したので使わない。
 type NDL struct{}
 
-func (NDL) Name() string { return "国立国会図書館サーチ" }
+func (NDL) Name() string {
+	return "国立国会図書館サーチ（書影は Open Library・openBD）"
+}
 
 func (NDL) Search(ctx context.Context, title, author string) ([]Candidate, error) {
 	q := url.Values{"title": {title}, "mediatype": {"books"}, "cnt": {"30"}}
@@ -121,7 +153,67 @@ func (NDL) Search(ctx context.Context, title, author string) ([]Candidate, error
 	if err != nil {
 		return nil, err
 	}
-	return parseNDL(body)
+	cs, err := parseNDL(body)
+	if err != nil {
+		return nil, err
+	}
+	return withCovers(ctx, cs), nil
+}
+
+// withCovers は、ISBN ごとに Open Library の書影を候補にし、openBD に書影があればそれも足す。
+// Open Library に無い ISBN は、画面で画像が読めなかったときに候補から消える。
+func withCovers(ctx context.Context, cs []Candidate) []Candidate {
+	var out []Candidate
+	var isbns []string
+	for _, c := range cs {
+		c.Source = "openlibrary"
+		c.ImageURL = "https://covers.openlibrary.org/b/isbn/" + c.ISBN + "-L.jpg?default=false"
+		out = append(out, c)
+		isbns = append(isbns, c.ISBN)
+	}
+	covers, err := openBDCovers(ctx, isbns)
+	if err != nil {
+		return out // openBD が使えなくても、Open Library の候補は返す
+	}
+	for _, c := range cs {
+		if u := covers[c.ISBN]; u != "" {
+			c.Source = "openbd"
+			c.ImageURL = u
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+// openBDCovers は、openBD に ISBN をまとめて問い合わせ、書影の URL を返す（出版社が許諾したものだけ）。
+func openBDCovers(ctx context.Context, isbns []string) (map[string]string, error) {
+	if len(isbns) == 0 {
+		return map[string]string{}, nil
+	}
+	body, err := getBody(ctx, "https://api.openbd.jp/v1/get?isbn="+url.QueryEscape(strings.Join(isbns, ",")))
+	if err != nil {
+		return nil, err
+	}
+	return parseOpenBD(body)
+}
+
+func parseOpenBD(body []byte) (map[string]string, error) {
+	var res []*struct {
+		Summary struct {
+			ISBN  string `json:"isbn"`
+			Cover string `json:"cover"`
+		} `json:"summary"`
+	}
+	if err := json.Unmarshal(body, &res); err != nil {
+		return nil, err
+	}
+	out := map[string]string{}
+	for _, r := range res {
+		if r != nil && strings.HasPrefix(r.Summary.Cover, "https://") {
+			out[r.Summary.ISBN] = r.Summary.Cover
+		}
+	}
+	return out, nil
 }
 
 func parseNDL(body []byte) ([]Candidate, error) {
@@ -151,8 +243,7 @@ func parseNDL(body []byte) ([]Candidate, error) {
 		if len(isbn) != 13 {
 			continue // 書影は 13 桁の ISBN で引く
 		}
-		c := Candidate{Source: "ndl", Title: it.Title, ISBN: isbn,
-			ImageURL: "https://ndlsearch.ndl.go.jp/thumbnail/" + isbn + ".jpg"}
+		c := Candidate{Source: "ndl", Title: it.Title, ISBN: isbn}
 		if len(it.Creator) > 0 {
 			c.Author = it.Creator[0]
 		}
@@ -205,9 +296,12 @@ func (g Google) Search(ctx context.Context, title, author string) ([]Candidate, 
 		if v.ImageLinks.Thumbnail == "" {
 			continue
 		}
-		img := strings.Replace(v.ImageLinks.Thumbnail, "http://", "https://", 1)
-		img = strings.Replace(img, "zoom=1", "zoom=3", 1) // 大きいほうを頼む（無ければ Google が小さいものを返す）
-		c := Candidate{Source: "google", Title: v.Title, Publisher: v.Publisher, ImageURL: img}
+		img := googleImage(v.ImageLinks.Thumbnail, "w1600-h2400")
+		if img == "" {
+			continue
+		}
+		c := Candidate{Source: "google", Title: v.Title, Publisher: v.Publisher, ImageURL: img,
+			ThumbURL: googleImage(v.ImageLinks.Thumbnail, "w300-h450"), MaxSize: "1600×2400"}
 		if len(v.Authors) > 0 {
 			c.Author = v.Authors[0]
 		}

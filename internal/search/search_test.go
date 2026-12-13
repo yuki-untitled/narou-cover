@@ -82,8 +82,8 @@ func TestParseNDL(t *testing.T) {
 	}
 	found := false
 	for _, c := range cs {
-		if len(c.ISBN) != 13 || c.ImageURL != "https://ndlsearch.ndl.go.jp/thumbnail/"+c.ISBN+".jpg" {
-			t.Errorf("ISBN か画像の URL がおかしい: %+v", c)
+		if len(c.ISBN) != 13 || c.ImageURL != "" {
+			t.Errorf("ISBN がおかしいか、終了した書影 API の URL が入っている: %+v", c)
 		}
 		if c.ISBN == "9784072981986" {
 			found = true
@@ -111,5 +111,36 @@ func TestRank(t *testing.T) {
 		if c.Title != want[i] {
 			t.Errorf("%d 番目: got %q want %q", i, c.Title, want[i])
 		}
+	}
+}
+
+func TestParseOpenBD(t *testing.T) {
+	// 実際の応答（ライトノベル 4 冊。書影は空）と、無い ISBN の null
+	body, err := os.ReadFile("testdata/openbd_empty_covers.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	covers, err := parseOpenBD(body)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(covers) != 0 {
+		t.Errorf("書影は空のはず: %v", covers)
+	}
+	covers, err = parseOpenBD([]byte(`[{"summary":{"isbn":"9784000000001","cover":"https://cover.openbd.jp/9784000000001.jpg"}},null,{"summary":{"isbn":"9784000000002","cover":"http://example.com/x.jpg"}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(covers) != 1 || covers["9784000000001"] != "https://cover.openbd.jp/9784000000001.jpg" {
+		t.Errorf("https の書影だけを取るはず: %v", covers)
+	}
+}
+
+func TestGoogleImage(t *testing.T) {
+	in := "http://books.google.com/books/content?id=TT3EEAAAQBAJ&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api"
+	got := googleImage(in, "w1600-h2400")
+	want := "https://books.google.com/books/content?fife=w1600-h2400&id=TT3EEAAAQBAJ&img=1&printsec=frontcover&source=gbs_api"
+	if got != want {
+		t.Errorf("\n got  %s\n want %s", got, want)
 	}
 }

@@ -8,19 +8,31 @@
   </div>
 </section>
 
-<h2>書籍版の書影を探す</h2>
+<h2>自分で探して貼り付ける</h2>
+<div class="drop" data-upload="/novels/{{.Item.ID}}/cover">
+  <p>きれいな書影を探して、画像を右クリック →「画像をコピー」→ この画面で <kbd>⌘V</kbd>（<kbd>Ctrl+V</kbd>）。画像ファイルをここにドロップしても使えます。</p>
+  <p class="links">
+    <a class="button" href="https://bookwalker.jp/search/?word={{urlquery .Query}}" target="_blank" rel="noopener">BOOK☆WALKER で探す</a>
+    <a class="button" href="https://www.google.com/search?tbm=isch&amp;q={{urlquery .Query}}+{{urlquery "表紙"}}" target="_blank" rel="noopener">Google 画像検索で探す</a>
+    <a class="button" href="https://www.bing.com/images/search?q={{urlquery .Query}}+{{urlquery "表紙"}}&amp;qft=+filterui:imagesize-large" target="_blank" rel="noopener">Bing 画像検索で探す（大きい画像）</a>
+  </p>
+  <p class="note">表紙の右下に出る大きさ（例: 800×1140）が、縦 1000px 以上あると Kindle などでもきれいです。</p>
+</div>
+
+<h2>書籍版の書影を自動で探す</h2>
+<p class="note">ISBN を国立国会図書館サーチで探し、書影を Open Library・openBD{{if .Google}}・Google Books{{end}} から引きます。見つかるのは一部の作品で、大きさは縦 500px くらいまでです。</p>
 <form class="search" hx-get="/novels/{{.Item.ID}}/candidates" hx-target="#candidates" hx-indicator="#searching">
   <label>タイトル <input name="title" value="{{.Query}}"></label>
   <label>作者 <input name="author" value="{{.Author}}"></label>
   <button>探す</button>
   <span id="searching" class="htmx-indicator">探しています…</span>
 </form>
-<div id="candidates" hx-get="/novels/{{.Item.ID}}/candidates?title={{urlquery .Query}}&author={{urlquery .Author}}" hx-trigger="load" hx-indicator="#searching"></div>
+<div id="candidates" class="sized-scope" hx-get="/novels/{{.Item.ID}}/candidates?title={{urlquery .Query}}&author={{urlquery .Author}}" hx-trigger="load" hx-indicator="#searching"></div>
 
 {{if .Siblings}}
 <h2>同じ作者の表紙を使う</h2>
 <p class="note">番外編・外伝などに、本編の表紙をそのまま使えます。</p>
-<ul class="grid small">
+<ul class="grid small sized-scope">
 {{range .Siblings}}
   <li>
     <form hx-post="/novels/{{$.Item.ID}}/cover" hx-target="#result" hx-confirm="「{{.Title}}」の表紙を使いますか？">
@@ -33,13 +45,13 @@
 {{end}}
 
 <h2>画像の URL を貼り付ける</h2>
-<p class="note">ブラウザで見つけた書影を右クリック →「画像のアドレスをコピー」して貼り付けます。インターネット上の画像だけを受け付けます。</p>
+<p class="note">画像をコピーできないサイトでは、「画像のアドレスをコピー」して貼り付けます。インターネット上の画像だけを受け付けます。</p>
 <form class="search" hx-post="/novels/{{.Item.ID}}/cover" hx-target="#result">
   <label>画像の URL <input name="image_url" type="url" placeholder="https://…/cover.jpg" required></label>
   <button>この画像にする</button>
 </form>
 
-<h2>手元の画像を使う</h2>
+<h2>手元の画像ファイルを使う</h2>
 <form hx-post="/novels/{{.Item.ID}}/cover" hx-target="#result" hx-encoding="multipart/form-data">
   <input type="file" name="file" accept="image/*" required>
   <button>この画像にする</button>

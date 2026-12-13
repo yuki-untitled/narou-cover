@@ -11,7 +11,7 @@ A small web app to add cover images to novels downloaded with narou.rb.
 - **同じ作者の表紙を使う**。番外編・外伝に、本編の表紙をそのまま使える
 - **画像の URL を貼り付ける**。ブラウザで見つけた書影の URL から取ってくる（インターネット上の画像だけ。LAN の中やサーバー自身は指せない）
 - **手元の画像を使う**（JPEG・PNG・WebP・GIF）
-- 選んだら `cover.jpg` として保存し（縦 1600px を超える画像は縮める）、narou の Web UI の API で**変換し直す**
+- 選んだら `cover.jpg` として保存し（縦 2400px を超える画像は縮める）、narou の Web UI の API で**変換し直す**
 - **重複の一覧**。作者の名前の変更やタイトルの宣伝の書き換えで、同じ作品が別のフォルダに保存されているものを並べる
 
 ## 書影の検索先
@@ -19,7 +19,7 @@ A small web app to add cover images to novels downloaded with narou.rb.
 | 検索先 | 設定 | 画像の大きさ |
 |---|---|---|
 | 国立国会図書館サーチ | 不要 | 小さい（約 200×285px） |
-| Google Books | `GOOGLE_BOOKS_API_KEY` | 作品による。キーが無いとすぐ制限される |
+| Google Books | `GOOGLE_BOOKS_API_KEY` | **大きい**（最大 1600×2400。表紙の全体）。キーが無いとすぐ制限される |
 
 国立国会図書館の書影は小さいので、Kindle などで読むなら、大きい画像を「画像の URL を貼り付ける」か「手元の画像を使う」で選ぶのがおすすめです。
 

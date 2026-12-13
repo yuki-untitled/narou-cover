@@ -69,7 +69,7 @@ func (*fakeProvider) Name() string { return "fake" }
 func (f *fakeProvider) Search(_ context.Context, title, author string) ([]search.Candidate, error) {
 	f.calls = append(f.calls, title+"|"+author)
 	if title == "無職転生" && author == "" {
-		return []search.Candidate{{Source: "fake", Title: "無職転生 1", ISBN: "9784040000000", ImageURL: "https://ndlsearch.ndl.go.jp/thumbnail/9784040000000.jpg"}}, nil
+		return []search.Candidate{{Source: "fake", Title: "無職転生 1", ISBN: "9784040000000", ImageURL: "https://covers.openlibrary.org/b/isbn/9784040000000-L.jpg"}}, nil
 	}
 	return nil, nil
 }
@@ -90,7 +90,7 @@ func setup(t *testing.T) (*Server, *fakeConv, *fakeProvider, string) {
 	prov := &fakeProvider{}
 	s := New(root, conv, &search.Searcher{Providers: []search.Provider{prov}})
 	s.Fetch = func(_ context.Context, raw string) (io.ReadCloser, string, error) {
-		if !strings.HasPrefix(raw, "https://ndlsearch.ndl.go.jp/") {
+		if !strings.HasPrefix(raw, "https://covers.openlibrary.org/") {
 			return nil, "", errors.New("許可していない取得元です")
 		}
 		return io.NopCloser(bytes.NewReader(pngBytes(400, 600))), "image/png", nil
@@ -139,7 +139,7 @@ func TestSearchFallsBackToMainTitle(t *testing.T) {
 	if len(prov.calls) != 4 {
 		t.Errorf("作者あり → 作者なし → 主題+作者 → 主題 の順に 4 回のはず: %v", prov.calls)
 	}
-	if !strings.Contains(rec.Body.String(), "/proxy?u=https%3A%2F%2Fndlsearch.ndl.go.jp") {
+	if !strings.Contains(rec.Body.String(), "/proxy?u=https%3A%2F%2Fcovers.openlibrary.org") {
 		t.Error("画像はサーバー経由で出すはず")
 	}
 }
@@ -147,7 +147,7 @@ func TestSearchFallsBackToMainTitle(t *testing.T) {
 func TestSetCoverFromURLAndSibling(t *testing.T) {
 	s, conv, _, _ := setup(t)
 	h := s.Handler()
-	rec := do(t, h, "POST", "/novels/2/cover", url.Values{"url": {"https://ndlsearch.ndl.go.jp/thumbnail/9784040000000.jpg"}}, "")
+	rec := do(t, h, "POST", "/novels/2/cover", url.Values{"url": {"https://covers.openlibrary.org/b/isbn/9784040000000-L.jpg"}}, "")
 	if !strings.Contains(rec.Body.String(), "変換を頼みました") {
 		t.Fatalf("成功のはず: %s", rec.Body.String())
 	}
@@ -181,7 +181,7 @@ func TestSetCoverRejects(t *testing.T) {
 		t.Errorf("断るはず: %s", rec.Body.String())
 	}
 	// 別のサイトからの書き込み
-	rec = do(t, h, "POST", "/novels/2/cover", url.Values{"url": {"https://ndlsearch.ndl.go.jp/x.jpg"}}, "https://evil.example")
+	rec = do(t, h, "POST", "/novels/2/cover", url.Values{"url": {"https://covers.openlibrary.org/x.jpg"}}, "https://evil.example")
 	if rec.Code != http.StatusForbidden {
 		t.Errorf("403 のはず: %d", rec.Code)
 	}
@@ -200,7 +200,7 @@ func TestSetCoverRejects(t *testing.T) {
 }
 
 func TestFetchAllowed(t *testing.T) {
-	for _, u := range []string{"http://ndlsearch.ndl.go.jp/a.jpg", "https://example.com/a.jpg", "file:///etc/passwd", "https://127.0.0.1/a.jpg"} {
+	for _, u := range []string{"http://covers.openlibrary.org/a.jpg", "https://example.com/a.jpg", "file:///etc/passwd", "https://127.0.0.1/a.jpg"} {
 		if _, _, err := fetchAllowed(context.Background(), u); err == nil {
 			t.Errorf("断るはず: %s", u)
 		}
@@ -250,5 +250,18 @@ func TestSetCoverFromPastedURL(t *testing.T) {
 	}
 	if len(conv.ids) != 1 || conv.ids[0] != 3 {
 		t.Errorf("変換を頼んだ ID が違う: %v", conv.ids)
+	}
+}
+
+func TestHostAllowed(t *testing.T) {
+	for _, h := range []string{"covers.openlibrary.org", "archive.org", "ia800505.us.archive.org", "cover.openbd.jp", "books.google.com"} {
+		if !hostAllowed(h) {
+			t.Errorf("許可するはず: %s", h)
+		}
+	}
+	for _, h := range []string{"ndlsearch.ndl.go.jp", "archive.org.evil.example", "evilarchive.org", "openlibrary.org.example", "10.0.0.251", ""} {
+		if hostAllowed(h) {
+			t.Errorf("断るはず: %s", h)
+		}
 	}
 }

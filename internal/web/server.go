@@ -225,6 +225,7 @@ func (s *Server) detail(w http.ResponseWriter, r *http.Request) {
 		"Item": it, "Siblings": siblings,
 		"Query":  search.CleanTitle(it.Title),
 		"Author": author,
+		"Google": s.hasGoogle(),
 	})
 }
 
@@ -284,12 +285,13 @@ func (s *Server) setCover(w http.ResponseWriter, r *http.Request) {
 		s.result(w, it, fmt.Errorf("表紙を保存できません: %w", err))
 		return
 	}
-	log.Printf("cover saved: %d %s", it.ID, it.Title)
+	size := fmt.Sprintf("%d×%d", img.Bounds().Dx(), img.Bounds().Dy())
+	log.Printf("cover saved: %d %s (%s)", it.ID, it.Title, size)
 	if err := s.Converter.Convert(r.Context(), it.ID); err != nil {
 		s.result(w, it, fmt.Errorf("表紙は保存しましたが、変換を頼めませんでした（narou の画面から変換してください）: %w", err))
 		return
 	}
-	s.result(w, it, nil)
+	s.render(w, "result.html", map[string]any{"Item": it, "Size": size, "Now": time.Now().Unix()})
 }
 
 func (s *Server) sourceImage(r *http.Request, items []item) (image.Image, error) {
@@ -362,21 +364,33 @@ func (s *Server) proxy(w http.ResponseWriter, r *http.Request) {
 	io.Copy(w, io.LimitReader(body, imgutil.MaxBytes))
 }
 
-// allowedHosts は、画像を取ってきてよい先（それ以外の URL は取らない。SSRF 対策）。
-// 値は、付ける Referer（空なら付けない）。
-var allowedHosts = map[string]string{
-	"ndlsearch.ndl.go.jp":         "https://ndlsearch.ndl.go.jp/",
-	"books.google.com":            "",
-	"books.googleusercontent.com": "",
+// allowedHosts は、検索の候補の画像を取ってきてよい先（それ以外の URL は取らない。SSRF 対策）。
+// Open Library の書影は archive.org（ia800000.us.archive.org など）へ転送される。
+var allowedHosts = []string{
+	"covers.openlibrary.org",
+	"archive.org",
+	"*.archive.org",
+	"cover.openbd.jp",
+	"books.google.com",
+	"books.googleusercontent.com",
+}
+
+func hostAllowed(host string) bool {
+	for _, h := range allowedHosts {
+		if h == host || strings.HasPrefix(h, "*.") && strings.HasSuffix(host, h[1:]) {
+			return true
+		}
+	}
+	return false
 }
 
 var imageClient = &http.Client{
 	Timeout: 20 * time.Second,
 	CheckRedirect: func(req *http.Request, via []*http.Request) error {
-		if _, ok := allowedHosts[req.URL.Hostname()]; !ok || req.URL.Scheme != "https" {
+		if !hostAllowed(req.URL.Hostname()) || req.URL.Scheme != "https" {
 			return errors.New("許可していない先への転送です")
 		}
-		if len(via) > 3 {
+		if len(via) > 5 {
 			return errors.New("転送が多すぎます")
 		}
 		return nil
@@ -388,8 +402,7 @@ func fetchAllowed(ctx context.Context, raw string) (io.ReadCloser, string, error
 	if err != nil || u.Scheme != "https" {
 		return nil, "", errors.New("画像の URL が不正です")
 	}
-	referer, ok := allowedHosts[u.Hostname()]
-	if !ok {
+	if !hostAllowed(u.Hostname()) {
 		return nil, "", fmt.Errorf("許可していない取得元です: %s", u.Hostname())
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
@@ -397,9 +410,6 @@ func fetchAllowed(ctx context.Context, raw string) (io.ReadCloser, string, error
 		return nil, "", err
 	}
 	req.Header.Set("User-Agent", "Mozilla/5.0 (narou-cover)")
-	if referer != "" {
-		req.Header.Set("Referer", referer)
-	}
 	res, err := imageClient.Do(req)
 	if err != nil {
 		return nil, "", err
@@ -410,4 +420,13 @@ func fetchAllowed(ctx context.Context, raw string) (io.ReadCloser, string, error
 		return nil, "", fmt.Errorf("画像を取れません（HTTP %d）", res.StatusCode)
 	}
 	return res.Body, ctype, nil
+}
+
+func (s *Server) hasGoogle() bool {
+	for _, p := range s.Searcher.Providers {
+		if _, ok := p.(search.Google); ok {
+			return true
+		}
+	}
+	return false
 }
