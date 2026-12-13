@@ -1,8 +1,12 @@
 package search
 
 import (
+	"context"
+	"errors"
 	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestCleanTitle(t *testing.T) {
@@ -139,8 +143,68 @@ func TestParseOpenBD(t *testing.T) {
 func TestGoogleImage(t *testing.T) {
 	in := "http://books.google.com/books/content?id=TT3EEAAAQBAJ&printsec=frontcover&img=1&zoom=1&edge=curl&source=gbs_api"
 	got := googleImage(in, "w1600-h2400")
-	want := "https://books.google.com/books/content?fife=w1600-h2400&id=TT3EEAAAQBAJ&img=1&printsec=frontcover&source=gbs_api"
+	want := "https://books.google.com/books/content?fife=w1600-h2400&id=TT3EEAAAQBAJ&img=1&printsec=frontcover&source=gbs_api&zoom=1"
 	if got != want {
 		t.Errorf("\n got  %s\n want %s", got, want)
+	}
+}
+
+type countingProvider struct {
+	calls int
+	err   error
+}
+
+func (*countingProvider) Name() string { return "count" }
+func (p *countingProvider) Search(_ context.Context, title, _ string) ([]Candidate, error) {
+	p.calls++
+	if p.err != nil {
+		return nil, p.err
+	}
+	return []Candidate{{Source: "x", Title: title, ImageURL: "https://example.com/" + title}}, nil
+}
+
+func TestSearcherCachesResults(t *testing.T) {
+	p := &countingProvider{}
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	s := &Searcher{Providers: []Provider{p}, now: func() time.Time { return now }}
+	s.Search(context.Background(), "A", "")
+	s.Search(context.Background(), "A", "")
+	if p.calls != 1 {
+		t.Errorf("同じ検索は覚えている結果を使うはず: %d 回", p.calls)
+	}
+	s.Search(context.Background(), "B", "")
+	if p.calls != 2 {
+		t.Errorf("違う検索は問い合わせるはず: %d 回", p.calls)
+	}
+	now = now.Add(CacheTTL + time.Second)
+	if r := s.Search(context.Background(), "A", ""); p.calls != 3 || len(r.Candidates) != 1 {
+		t.Errorf("期限が過ぎたら問い合わせ直すはず: %d 回 %+v", p.calls, r)
+	}
+}
+
+func TestSearcherCoolsDownOn429(t *testing.T) {
+	p := &countingProvider{err: ErrRateLimited}
+	now := time.Date(2026, 12, 13, 12, 0, 0, 0, time.UTC)
+	s := &Searcher{Providers: []Provider{p}, now: func() time.Time { return now }}
+	s.Search(context.Background(), "A", "")
+	r := s.Search(context.Background(), "B", "")
+	if p.calls != 1 {
+		t.Errorf("429 のあとは休ませるはず: %d 回", p.calls)
+	}
+	if len(r.Errors) != 1 || !strings.Contains(r.Errors[0], "休ませています") {
+		t.Errorf("休ませていることを伝えるはず: %v", r.Errors)
+	}
+	p.err = nil
+	now = now.Add(Cooldown + time.Second)
+	if r := s.Search(context.Background(), "B", ""); p.calls != 2 || len(r.Candidates) != 1 {
+		t.Errorf("休みが終わったら問い合わせるはず: %d 回 %+v", p.calls, r)
+	}
+	// 失敗した結果は覚えない
+	p.err = errors.New("HTTP 500")
+	s.Search(context.Background(), "C", "")
+	p.err = nil
+	s.Search(context.Background(), "C", "")
+	if p.calls != 4 {
+		t.Errorf("失敗した検索は次に問い合わせ直すはず: %d 回", p.calls)
 	}
 }

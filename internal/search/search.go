@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -40,15 +41,15 @@ func (c Candidate) Thumb() string {
 }
 
 // googleImage は、Google Books の画像の URL を、決めた大きさの枠に収まる画像の URL にする。
-// zoom=3 などは小さいうえに下が切れることがあるが、fife=w…-h… で頼むと、縦横比を保ったまま全体が返る。
-// edge=curl（ページがめくれた飾り）も外す。
+// zoom=3 などは小さいうえに下が切れる。zoom=1 と fife=w…-h… を一緒に頼むと、縦横比を保ったまま全体が返る
+// （zoom を付けずに fife だけだと、3:4 に切られた画像になる）。edge=curl（ページがめくれた飾り）も外す。
 func googleImage(raw, fife string) string {
 	u, err := url.Parse(strings.Replace(raw, "http://", "https://", 1))
 	if err != nil {
 		return ""
 	}
 	q := u.Query()
-	q.Del("zoom")
+	q.Set("zoom", "1")
 	q.Del("edge")
 	q.Set("fife", fife)
 	u.RawQuery = q.Encode()
@@ -64,6 +65,62 @@ type Provider interface {
 // Searcher は、いくつかの Provider に同時に問い合わせ、結果をまとめる。
 type Searcher struct {
 	Providers []Provider
+
+	mu       sync.Mutex
+	cache    map[string]cached    // 検索先・タイトル・作者ごとの結果
+	cooldown map[string]time.Time // 429 を返した検索先を、この時刻まで休ませる
+	now      func() time.Time     // テストで差し替える
+}
+
+type cached struct {
+	cs  []Candidate
+	exp time.Time
+}
+
+const (
+	// CacheTTL のあいだは、同じ検索を検索先に送らない（小説を開き直すたびに送らないように）。
+	CacheTTL = 6 * time.Hour
+	// Cooldown は、429（要求が多すぎる）を返した検索先を休ませる長さ。
+	Cooldown = 2 * time.Minute
+)
+
+// ErrRateLimited は、検索先が 429 を返したことを表す。
+var ErrRateLimited = errors.New("要求が多すぎると断られました（HTTP 429）")
+
+func (s *Searcher) clock() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now()
+}
+
+// lookup は、覚えている結果か、休ませている理由を返す。どちらでもなければ ok=false。
+func (s *Searcher) lookup(key, name string) (cs []Candidate, err error, ok bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := s.clock()
+	if c, hit := s.cache[key]; hit && now.Before(c.exp) {
+		return c.cs, nil, true
+	}
+	if until, hit := s.cooldown[name]; hit && now.Before(until) {
+		return nil, fmt.Errorf("%w。あと %d 秒ほど休ませています", ErrRateLimited, int(until.Sub(now).Seconds())+1), true
+	}
+	return nil, nil, false
+}
+
+func (s *Searcher) remember(key, name string, cs []Candidate, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cache == nil {
+		s.cache = map[string]cached{}
+		s.cooldown = map[string]time.Time{}
+	}
+	switch {
+	case err == nil:
+		s.cache[key] = cached{cs: cs, exp: s.clock().Add(CacheTTL)}
+	case errors.Is(err, ErrRateLimited):
+		s.cooldown[name] = s.clock().Add(Cooldown)
+	}
 }
 
 // Result は、検索の結果と、失敗した取得元の一覧。
@@ -82,7 +139,13 @@ func (s *Searcher) Search(ctx context.Context, title, author string) Result {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
+			key := p.Name() + "\x00" + title + "\x00" + author
+			if cs, err, ok := s.lookup(key, p.Name()); ok {
+				results[i], errs[i] = cs, err
+				return
+			}
 			results[i], errs[i] = p.Search(ctx, title, author)
+			s.remember(key, p.Name(), results[i], errs[i])
 		}()
 	}
 	wg.Wait()
@@ -117,6 +180,9 @@ func getBody(ctx context.Context, u string) ([]byte, error) {
 		return nil, err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusTooManyRequests {
+		return nil, ErrRateLimited
+	}
 	if res.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("HTTP %d", res.StatusCode)
 	}
